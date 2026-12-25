@@ -4,7 +4,7 @@ Riset tren, script video, kalender konten, caption, rencana usaha dan hitung har
 
 - **Website:** `index.html` dan `assets/`, berjalan di GitHub Pages tanpa proses build.
 - **Backend:** Edge Function `trendy` dan database Postgres di Supabase (`supabase/`).
-- **AI:** Gemini lebih dulu, lalu Groq sebagai cadangan otomatis.
+- **AI:** beberapa model Gemini dicoba berurutan, lalu Groq sebagai cadangan otomatis.
 - **Data:** Google Trends Indonesia (tanpa key) dan pencarian web Tavily.
 
 ## API key
