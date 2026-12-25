@@ -21,7 +21,7 @@ Minimal salah satu key AI harus ada. Untuk mengganti model tanpa mengubah kode, 
 
 ## Batas pemakaian
 
-Dalam 24 jam: 40 permintaan AI per pengguna, 80 per jaringan internet dan 400 untuk seluruh website. Ubah di `LIMIT` dalam `supabase/functions/trendy/index.ts`.
+Dalam 24 jam: 40 permintaan AI per pengguna, 80 per jaringan internet dan 400 untuk seluruh website. Ubah di `LIMIT` dalam `supabase/functions/trendy/lib.ts`.
 
 ## Keamanan
 
