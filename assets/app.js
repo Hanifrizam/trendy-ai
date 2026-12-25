@@ -195,14 +195,21 @@ function tampilkan(panel, r) {
 }
 function gambarContoh(prompt, format = "") {
   const [w, h] = format.startsWith("9:16") ? [576, 1024] : format.startsWith("16:9") ? [1024, 576] : format.startsWith("4:5") ? [768, 960] : [896, 896];
-  const wadah = el("div"), ket = el("p", { class: "kecil" }, "Gambar dibuat oleh Pollinations. Versi gratisnya dibatasi satu gambar per 45 detik.");
-  const t = el("button", { class: "utama", type: "button", onclick: () => {
+  const KET = "Gambar dibuat oleh Pollinations. Versi gratisnya dibatasi satu gambar per 45 detik.";
+  const wadah = el("div"), ket = el("p", { class: "kecil", role: "status" }, KET);
+  const t = el("button", { class: "utama", type: "button", onclick: async () => {
     t.disabled = true; t.textContent = "Sedang menggambar"; wadah.replaceChildren();
     const u = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 700))}?width=${w}&height=${h}&nologo=true&seed=${Math.floor(Math.random() * 1e6)}`;
-    const selesai = () => { t.disabled = false; t.textContent = "Buat gambar lain"; };
-    const img = el("img", { alt: "Gambar contoh untuk produk Anda", referrerPolicy: "no-referrer", onload: () => { wadah.replaceChildren(img, el("p", { class: "kecil" }, el("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, "Buka ukuran penuh untuk disimpan"))); selesai(); },
-      onerror: () => { ket.textContent = "Gambar belum bisa dibuat. Tunggu sekitar satu menit, lalu coba lagi."; selesai(); } });
-    img.src = u;
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(90000), referrerPolicy: "no-referrer" });
+      if (r.status === 402 || r.status === 429) throw new Error("Batas gratisnya sedang tercapai. Tunggu sekitar satu menit, lalu coba lagi.");
+      const b = r.ok ? await r.blob() : null;
+      if (!b?.type.startsWith("image/")) throw new Error("Gambar belum bisa dibuat. Coba lagi sebentar.");
+      const url = URL.createObjectURL(b);
+      wadah.replaceChildren(el("img", { alt: "Gambar contoh untuk produk Anda", src: url }), el("p", { class: "kecil" }, el("a", { href: url, download: "gambar-contoh.jpg" }, "Unduh gambar")));
+      ket.textContent = KET;
+    } catch (e) { ket.textContent = /^(Batas|Gambar)/.test(e.message) ? e.message : "Layanan gambar tidak bisa dihubungi. Coba lagi sebentar."; }
+    t.disabled = false; t.textContent = "Buat gambar lain";
   } }, "Buat gambar contoh");
   return bagian("Gambar contoh", el("div", { class: "gambar" }, t, ket, wadah));
 }
