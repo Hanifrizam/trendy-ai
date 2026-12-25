@@ -1,6 +1,6 @@
 // Trendy AI: satu-satunya pintu antara website dan database / layanan AI.
 // Semua API key dibaca dari Edge Function Secrets, tidak pernah dikirim ke browser.
-import { SHAPE, SYSTEM, TOOLS } from "./tools.ts";
+import { SHAPE, SYSTEM, type Tool, TOOLS } from "./tools.ts";
 
 const env = (k: string) => Deno.env.get(k) ?? "";
 const DB_URL = env("SUPABASE_URL") + "/rest/v1/";
@@ -161,7 +161,7 @@ export function parseJson(t: string) {
   return JSON.parse(t.slice(a, b + 1));
 }
 const rest = new Map<string, number>(); // model yang baru saja penuh dilewati dulu 3 menit
-async function ask<T>(system: string, msgs: Msg[], check: (o: any) => T, budget = 120000): Promise<{ value: T; model: string }> {
+async function ask<T>(system: string, msgs: Msg[], check: (o: any) => T, budget = 110000, onSwitch?: () => Promise<unknown>): Promise<{ value: T; model: string }> {
   const all = providers(), now = Date.now();
   const ready = all.filter((p) => (rest.get(p.m) ?? 0) < now);
   const list = ready.length ? ready : all;
@@ -175,6 +175,7 @@ async function ask<T>(system: string, msgs: Msg[], check: (o: any) => T, budget 
     } catch (e) {
       console.error("AI gagal:", p.m, String(e));
       if (/^Error: (429|500|503)/.test(String(e)) || (e as Error).name === "TimeoutError") rest.set(p.m, Date.now() + 180000);
+      await onSwitch?.();
     }
   }
   throw new Fail(502, "Semua layanan AI gratis sedang penuh. Tunggu satu menit, lalu coba lagi.");
@@ -208,6 +209,22 @@ export function tidy(o: any, nSources: number) {
 const lines = (o: Record<string, string>) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`).join("\n") || "(tidak diisi)";
 const today = () => new Date().toLocaleDateString("id-ID", { timeZone: "Asia/Jakarta", weekday: "long", day: "numeric", month: "long", year: "numeric" });
 
+// Menjalankan pekerjaan setelah jawaban dikirim, supaya tidak berhenti saat pengguna pindah halaman.
+function background(job: Promise<unknown>) {
+  const rt = (globalThis as any).EdgeRuntime;
+  if (rt?.waitUntil) rt.waitUntil(job);
+}
+const patch = (id: string, o: unknown) => db(`generations?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(o) });
+const message = (e: unknown) => { if (!(e instanceof Fail)) console.error(e); return e instanceof Fail ? e.message : "Ada gangguan di server. Coba lagi sebentar."; };
+const STALE = 180000; // batas waktu proses di server
+const old = (t: string) => Date.now() - new Date(t).getTime() > STALE;
+const publicRow = ({ session_id: _, ...r }: any) => {
+  if (r.status === "proses" && old(r.created_at)) { r.status = "gagal"; r.galat = "Prosesnya terhenti sebelum selesai. Coba lagi."; }
+  if (r.chat_status === "proses" && old(r.chat_at)) { r.chat_status = "gagal"; r.galat = "Jawabannya terhenti sebelum selesai. Coba lagi."; }
+  r.umur = Math.round((Date.now() - new Date(r.chat_status === "proses" ? r.chat_at : r.created_at).getTime()) / 1000);
+  return r;
+};
+
 async function generate(session: any, body: any, ip: string) {
   const tool = Object.hasOwn(TOOLS, body.tool) ? TOOLS[body.tool] : null;
   if (!tool) throw new Fail(400, "Alat tidak dikenal.");
@@ -216,14 +233,27 @@ async function generate(session: any, body: any, ip: string) {
   for (const f of tool.required) if (!input[f]) throw new Fail(400, "Lengkapi dulu isian yang wajib.");
   if (!providers().length) throw new Fail(503, "AI belum aktif: pemilik website perlu memasang API key di Supabase.");
   await quota("ai", session.id, ip, LIMIT);
+  const row = (await db("generations", post({
+    session_id: session.id, tool: body.tool, title: clean(tool.title(input), 120), input, output: {}, model: "",
+    status: "proses", tahap: tool.research ? "cari" : "tulis",
+  })))[0];
+  const job = write(row.id, session.profile, tool, body.tool, input, body.teliti === true)
+    .catch((e) => patch(row.id, { status: "gagal", galat: message(e) }).catch(() => {}));
+  if (body.latar === true) { background(job); return publicRow(row); }
+  await job;
+  const done = publicRow(await oneRow(session, row.id));
+  if (done.status === "gagal") throw new Fail(502, done.galat);
+  return done;
+}
 
-  const p = session.profile;
+async function write(id: string, p: any, tool: Tool, name: string, input: Record<string, string>, careful: boolean) {
   let sources: Source[] = [], trendText = "";
   if (tool.research) {
     const q = clean([input.topik || input.masalah, input.topik ? "tren" : p.jenis + " strategi", "Indonesia"].join(" "), 300);
     const [s, t] = await Promise.all([research(q), trends()]);
     sources = s;
     if (t) trendText = t.items.slice(0, 12).map((x: any) => `${x.judul} (${x.pencarian} pencarian)`).join("; ");
+    await patch(id, { tahap: "tulis" });
   }
   const prompt = `TANGGAL: ${today()}
 
@@ -241,39 +271,58 @@ ${trendText || "(tidak tersedia)"}` : "(Alat ini tidak memakai pencarian. Jangan
 TUGAS
 ${tool.brief}
 
-${SHAPE}${body.tool === "visual" ? '\nTambahkan juga kunci "prompt_gambar": string (wajib diisi).' : ""}`;
-  const need = (o: any) => { const r = tidy(o, sources.length); if (r.bagian.length < 2 || (body.tool === "visual" && !r.prompt_gambar)) throw new Error("bagian kurang"); return r; };
-  let { value, model } = await ask(SYSTEM, [{ role: "user", content: prompt }], need, body.teliti ? 70000 : 120000);
+${SHAPE}${name === "visual" ? '\nTambahkan juga kunci "prompt_gambar": string (wajib diisi).' : ""}`;
+  const need = (o: any) => { const r = tidy(o, sources.length); if (r.bagian.length < 2 || (name === "visual" && !r.prompt_gambar)) throw new Error("bagian kurang"); return r; };
+  let { value, model } = await ask(SYSTEM, [{ role: "user", content: prompt }], need, careful ? 65000 : 110000, () => patch(id, { tahap: "ganti" }));
 
-  if (body.teliti === true) {
+  if (careful) {
+    await patch(id, { tahap: "periksa" });
     try {
       const r = await ask(SYSTEM, [{ role: "user", content: prompt }, { role: "assistant", content: JSON.stringify(value) }, {
-        role: "user", content: `Periksa jawaban Anda sebagai editor yang kritis, lalu kirim versi final lengkap dalam bentuk JSON yang sama. Perbaiki: klaim atau angka tanpa dasar, nomor sumber yang tidak mendukung kalimatnya, saran yang terlalu umum, hitungan waktu atau biaya yang tidak pas, dan bagian yang belum sesuai TUGAS. Jangan menjelaskan perubahannya.` }], need, 60000);
+        role: "user", content: `Periksa jawaban Anda sebagai editor yang kritis, lalu kirim versi final lengkap dalam bentuk JSON yang sama. Perbaiki: klaim atau angka tanpa dasar, nomor sumber yang tidak mendukung kalimatnya, saran yang terlalu umum, hitungan waktu atau biaya yang tidak pas, dan bagian yang belum sesuai TUGAS. Jangan menjelaskan perubahannya.` }], need, 50000);
       value = r.value; model = r.model; value.diperiksa = true;
     } catch { /* pemeriksaan gagal: hasil pertama tetap dipakai */ }
   }
-  const row = (await db("generations", post({
-    session_id: session.id, tool: body.tool, title: clean(tool.title(input), 120), input, output: value, model,
-    sources: sources.map(({ isi: _, ...s }) => s),
-  })))[0];
-  return publicRow(row);
+  await patch(id, { status: "selesai", tahap: "", output: value, model, sources: sources.map(({ isi: _, ...s }) => s) });
 }
-const publicRow = ({ session_id: _, ...r }: any) => r;
 
+// Obrolan: tentang satu hasil, atau obrolan umum (baris dengan tool "chat").
 async function chat(session: any, body: any, ip: string) {
+  const again = body.ulang === true;
   const text = clean(body.pesan, 1000);
-  if (!text) throw new Fail(400, "Tulis pertanyaannya dulu.");
-  const g = await oneRow(session, body.id);
+  if (!text && !again) throw new Fail(400, "Tulis pertanyaannya dulu.");
+  if (!providers().length) throw new Fail(503, "AI belum aktif: pemilik website perlu memasang API key di Supabase.");
+  let g = body.id ? publicRow(await oneRow(session, body.id)) : null;
+  if (!g && again) throw new Fail(400, "Riwayat tidak valid.");
+  if (g?.status === "proses") throw new Fail(409, "Hasilnya masih disusun. Tunggu sampai selesai, lalu tanyakan lagi.");
+  if (g?.chat_status === "proses") throw new Fail(409, "Pertanyaan sebelumnya masih dijawab.");
+  if (again && g.chat.at(-1)?.dari !== "user") throw new Fail(400, "Tidak ada pertanyaan yang perlu diulang.");
   await quota("ai", session.id, ip, LIMIT);
-  const history: Msg[] = g.chat.slice(-6).map((m: any) => ({ role: m.dari === "ai" ? "assistant" : "user", content: m.dari === "ai" ? JSON.stringify({ jawaban: m.teks }) : m.teks }));
+  const now = new Date().toISOString();
+  if (!g) g = (await db("generations", post({ session_id: session.id, tool: "chat", title: clean(text, 80), output: {}, model: "" })))[0];
+  const msgs = again ? g.chat : [...g.chat, { dari: "user", teks: text }].slice(-40);
+  await patch(g.id, { chat: msgs, chat_status: "proses", chat_at: now, galat: "" });
+  const job = answer(g, session.profile, msgs).catch((e) => patch(g.id, { chat_status: "gagal", galat: message(e) }).catch(() => {}));
+  if (body.latar === true) { background(job); return publicRow({ ...g, chat: msgs, chat_status: "proses", chat_at: now, galat: "" }); }
+  await job;
+  const done = publicRow(await oneRow(session, g.id));
+  if (done.chat_status === "gagal") throw new Fail(502, done.galat);
+  return done;
+}
+
+async function answer(g: any, p: any, msgs: any[]) {
   const n = g.sources.length;
+  let context = `HASIL SEBELUMNYA\n${JSON.stringify(g.output)}\n\nJUDUL SUMBER\n${g.sources.map((s: any, i: number) => `[${i + 1}] ${s.judul}`).join("\n") || "(kosong)"}\n\nJawab pertanyaan lanjutan berdasarkan hasil di atas.`;
+  if (g.tool === "chat") {
+    const t = await trends();
+    context = `SEDANG BANYAK DICARI DI INDONESIA (Google Trends; pakai hanya bila relevan)\n${t ? t.items.slice(0, 12).map((x: any) => x.judul).join("; ") : "(tidak tersedia)"}\n\nAnda sedang mengobrol dengan pemilik usaha ini. Jawab singkat dan praktis, umumnya di bawah 150 kata. Bila cocok, sarankan alat di website ini: Riset tren, Script video, Kalender konten, Caption dan iklan, Rencana usaha, Prompt gambar dan video, atau Hitung harga jual.`;
+  }
+  const history: Msg[] = msgs.slice(-7).map((m) => ({ role: m.dari === "ai" ? "assistant" : "user", content: m.dari === "ai" ? JSON.stringify({ jawaban: m.teks }) : m.teks }));
   const { value } = await ask(SYSTEM, [
-    { role: "user", content: `PROFIL USAHA\n${lines(session.profile)}\n\nHASIL SEBELUMNYA\n${JSON.stringify(g.output)}\n\nJUDUL SUMBER\n${g.sources.map((s: any, i: number) => `[${i + 1}] ${s.judul}`).join("\n") || "(kosong)"}\n\nJawab pertanyaan lanjutan berdasarkan hasil di atas. Balas HANYA dengan JSON {"jawaban": string}. Pisahkan paragraf dengan baris baru; awali butir dengan "- ".` },
-    { role: "assistant", content: '{"jawaban":"Siap."}' }, ...history, { role: "user", content: text },
+    { role: "user", content: `PROFIL USAHA\n${lines(p)}\n\n${context} Balas HANYA dengan JSON {"jawaban": string}. Pisahkan paragraf dengan baris baru; awali butir dengan "- ".` },
+    { role: "assistant", content: '{"jawaban":"Siap."}' }, ...history,
   ], (o) => { const j = tidy({ ringkasan: "x", bagian: [{ isi: o?.jawaban }] }, n).bagian[0]?.isi; if (!j) throw new Error("kosong"); return j as string; });
-  const next = [...g.chat, { dari: "user", teks: text }, { dari: "ai", teks: value }].slice(-40);
-  await db(`generations?id=eq.${g.id}`, { method: "PATCH", body: JSON.stringify({ chat: next }) });
-  return { chat: next };
+  await patch(g.id, { chat: [...msgs, { dari: "ai", teks: value }].slice(-40), chat_status: "" });
 }
 
 async function oneRow(session: any, id: unknown) {
@@ -316,7 +365,12 @@ export async function handler(req: Request): Promise<Response> {
       }
       case "buat": return reply(await generate(session, body, ip));
       case "tanya": return reply(await chat(session, body, ip));
-      case "riwayat": return reply({ items: await db(`generations?session_id=eq.${session.id}&select=id,tool,title,created_at&order=created_at.desc&limit=60`) });
+      case "riwayat": return reply({ items: (await db(`generations?session_id=eq.${session.id}&select=id,tool,title,created_at,status,tahap,galat,chat_status,chat_at&order=created_at.desc&limit=60`)).map(publicRow) });
+      case "progres": {
+        const ids = (Array.isArray(body.ids) ? body.ids : []).filter(isUuid).slice(0, 10);
+        if (!ids.length) return reply({ items: [] });
+        return reply({ items: (await db(`generations?session_id=eq.${session.id}&id=in.(${ids.join(",")})&select=id,tool,title,created_at,status,tahap,galat,chat_status,chat_at`)).map(publicRow) });
+      }
       case "buka": return reply(publicRow(await oneRow(session, body.id)));
       case "hapus": {
         const g = await oneRow(session, body.id);

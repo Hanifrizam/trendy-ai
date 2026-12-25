@@ -2,7 +2,7 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Trendy AI: riset tren dan konten untuk usaha kecil</title>
 <meta name="description" content="Riset tren, script video, kalender konten, caption dan rencana usaha untuk UMKM Indonesia.">
 <meta name="theme-color" content="#1546D8">
@@ -11,7 +11,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Instrument+Sans:wght@400..700&display=swap">
-<link rel="stylesheet" href="assets/app.css">
+<link rel="stylesheet" href="assets/app.css?v=3">
 </head>
 <body>
 <a class="lompat" href="#isi">Langsung ke isi</a>
@@ -21,9 +21,14 @@
 </header>
 <nav class="menu" id="menu" aria-label="Menu utama"></nav>
 <div class="tirai" id="tirai"></div>
+<div class="badan">
+<div class="tugas" id="tugas" role="status" aria-label="Pekerjaan AI"></div>
 <main id="isi" tabindex="-1"></main>
+</div>
+<button class="fab" id="buka-obrolan" type="button" aria-controls="obrolan" aria-expanded="false">Tanya AI</button>
+<aside class="obrolan" id="obrolan" aria-label="Tanya AI" hidden></aside>
 <div class="kabar" id="kabar" role="status" aria-live="polite"></div>
 <noscript>Trendy AI membutuhkan JavaScript. Aktifkan di pengaturan browser Anda.</noscript>
-<script src="assets/app.js" type="module"></script>
+<script src="assets/app.js?v=3" type="module"></script>
 </body>
 </html>
