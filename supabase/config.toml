@@ -1,0 +1,3 @@
+[functions.trendy]
+# Fungsi ini memeriksa kode akses pengguna sendiri.
+verify_jwt = false
