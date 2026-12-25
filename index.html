@@ -11,13 +11,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,500..800&family=Instrument+Sans:wght@400..700&display=swap">
-<link rel="stylesheet" href="assets/app.css?v=3">
+<link rel="stylesheet" href="assets/app.css?v=4">
 </head>
 <body>
 <a class="lompat" href="#isi">Langsung ke isi</a>
 <header class="atas">
   <button class="ikon-btn" id="buka-menu" aria-label="Buka menu" aria-expanded="false" aria-controls="menu"><span></span><span></span></button>
-  <a class="merek" href="#/">Trendy AI</a>
+  <a class="merek" href="#/beranda">Trendy AI</a>
 </header>
 <nav class="menu" id="menu" aria-label="Menu utama"></nav>
 <div class="tirai" id="tirai"></div>
@@ -25,10 +25,16 @@
 <div class="tugas" id="tugas" role="status" aria-label="Pekerjaan AI"></div>
 <main id="isi" tabindex="-1"></main>
 </div>
-<button class="fab" id="buka-obrolan" type="button" aria-controls="obrolan" aria-expanded="false">Tanya AI</button>
-<aside class="obrolan" id="obrolan" aria-label="Tanya AI" hidden></aside>
+<div class="komposer" id="komposer">
+<section class="obrolan" id="obrolan" aria-label="Obrolan dengan AI" hidden></section>
+<button class="lihat" id="lihat-obrolan" type="button" hidden></button>
+<form class="kolom-tulis" id="kolom-tulis">
+<textarea id="tulis" rows="1" maxlength="1000" aria-label="Tanya AI" placeholder="Tanya apa saja tentang usaha Anda"></textarea>
+<button id="kirim" aria-label="Kirim"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+</form>
+</div>
 <div class="kabar" id="kabar" role="status" aria-live="polite"></div>
 <noscript>Trendy AI membutuhkan JavaScript. Aktifkan di pengaturan browser Anda.</noscript>
-<script src="assets/app.js?v=3" type="module"></script>
+<script src="assets/app.js?v=4" type="module"></script>
 </body>
 </html>
